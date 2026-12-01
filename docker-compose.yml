@@ -1,0 +1,48 @@
+x-app: &app
+  build: .
+  image: hotel-offer-orchestrator:latest
+  restart: unless-stopped
+  environment: &app-env
+    REDIS_URL: redis://redis:6379
+    TEMPORAL_ADDRESS: temporal:7233
+    # The worker reaches the (mock) suppliers through the API container.
+    SUPPLIER_BASE_URL: http://api:3000
+    LOG_LEVEL: info
+  depends_on:
+    redis:
+      condition: service_healthy
+    temporal:
+      condition: service_started
+
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Temporal dev server (in-memory, single container): fine for this assessment.
+  # Web UI: http://localhost:8233
+  temporal:
+    image: temporalio/temporal:latest
+    command: ["server", "start-dev", "--ip", "0.0.0.0"]
+    ports:
+      - "7233:7233"
+      - "8233:8233"
+
+  api:
+    <<: *app
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    <<: *app
+    command: ["node", "dist/temporal/worker.js"]
